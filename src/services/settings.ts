@@ -14,6 +14,12 @@ type Settings = {
   ttsOrigin: string
   /** Voice input (ASR) service URL */
   asrOrigin: string
+  /** Локальный агент (MCP/agent-loop) URL */
+  agentOrigin: string
+  /** Промпт, полученный от агента (список доступных инструментов) */
+  agentPrompt: string
+  /** Ключ(и) доступа к агенту; пусто — без авторизации. Можно через запятую. */
+  agentApiKey: string
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -34,6 +40,9 @@ const KEYS = {
   apiOrigin: 'chat-demo:api-origin',
   ttsOrigin: 'chat-demo:tts-origin',
   asrOrigin: 'chat-demo:asr-origin',
+  agentOrigin: 'chat-demo:agent-origin',
+  agentPrompt: 'chat-demo:agent-prompt',
+  agentApiKey: 'chat-demo:agent-api-key',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -123,6 +132,16 @@ const initialAsrOrigin = (): string => {
   return initialApiOrigin()
 }
 
+/** Агент по умолчанию не настроен. */
+const initialAgentOrigin = (): string => {
+  const saved = read(KEYS.agentOrigin)
+  if (saved) {
+    const normalized = normalizeApiOrigin(saved)
+    if (normalized) return normalized
+  }
+  return ''
+}
+
 const initialLocale = (): Locale => {
   const saved = read(KEYS.locale)
   if (saved === 'zh-CN' || saved === 'en-US') {
@@ -169,6 +188,9 @@ export const useSettings = create<Settings>(() => ({
   apiOrigin: initialApiOrigin(),
   ttsOrigin: initialTtsOrigin(),
   asrOrigin: initialAsrOrigin(),
+  agentOrigin: initialAgentOrigin(),
+  agentPrompt: read(KEYS.agentPrompt) ?? '',
+  agentApiKey: read(KEYS.agentApiKey) ?? '',
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -237,6 +259,36 @@ export const setAsrOrigin = (value: string): boolean => {
   write(KEYS.asrOrigin, asrOrigin)
   useSettings.setState({ asrOrigin })
   return true
+}
+
+/** Сохранить адрес локального агента. */
+export const setAgentOrigin = (value: string): boolean => {
+  const agentOrigin = normalizeApiOrigin(value)
+  if (!agentOrigin) {
+    return false
+  }
+  write(KEYS.agentOrigin, agentOrigin)
+  useSettings.setState({ agentOrigin })
+  return true
+}
+
+/** Сохранить промпт агента, полученный по кнопке «Проверить агента». */
+export const setAgentPrompt = (agentPrompt: string) => {
+  write(KEYS.agentPrompt, agentPrompt)
+  useSettings.setState({ agentPrompt })
+}
+
+/** Сохранить ключ(и) доступа к агенту. */
+export const setAgentApiKey = (agentApiKey: string) => {
+  write(KEYS.agentApiKey, agentApiKey)
+  useSettings.setState({ agentApiKey })
+}
+
+/** Итоговый системный промпт: базовый + промпт агента (если он подключён). */
+export const buildSystemPrompt = (): string => {
+  const { systemPrompt, agentPrompt } = useSettings.getState()
+  const agent = agentPrompt.trim()
+  return agent ? `${systemPrompt}\n\n${agent}` : systemPrompt
 }
 
 export const setThinking = (thinking: boolean) => {

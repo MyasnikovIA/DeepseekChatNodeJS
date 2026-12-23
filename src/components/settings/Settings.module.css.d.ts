@@ -42,5 +42,17 @@ declare const styles: {
   readonly "deleteConfirm": string;
   readonly "deleteActions": string;
   readonly "apiOriginValue": string;
+  readonly "agentRow": string;
+  readonly "agentStatusOk": string;
+  readonly "agentPrompt": string;
+  readonly "agentApiKeyRow": string;
+  readonly "agentApiKeyInput": string;
+  readonly "helpContent": string;
+  readonly "helpCode": string;
+  readonly "helpDialog": string;
+  readonly "helpMain": string;
+  readonly "helpTabs": string;
+  readonly "helpTab": string;
+  readonly "helpTabActive": string;
 };
 export = styles;

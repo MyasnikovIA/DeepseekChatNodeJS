@@ -37,6 +37,8 @@ import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
 import {
+  AgentOriginConfirm,
+  AgentOriginField,
   ApiKeyConfirm,
   ApiKeyField,
   ApiOriginConfirm,
@@ -45,6 +47,7 @@ import {
   AsrOriginField,
   TtsOriginConfirm,
   TtsOriginField,
+  useAgentOriginEditor,
   useApiKeyEditor,
   useApiOriginEditor,
   useAsrOriginEditor,
@@ -83,6 +86,7 @@ const SettingsContent = ({
   const apiOriginEditor = useApiOriginEditor()
   const ttsOriginEditor = useTtsOriginEditor()
   const asrOriginEditor = useAsrOriginEditor()
+  const agentOriginEditor = useAgentOriginEditor()
   const historyDelete = useHistoryDelete()
   const replacingHistory = useChatStore((state) => state.importingHistory)
   const historyBusy = historyImport.busy || historyDelete.busy || replacingHistory
@@ -133,6 +137,7 @@ const SettingsContent = ({
                   <ApiOriginField editor={apiOriginEditor} />
                   <AsrOriginField editor={asrOriginEditor} />
                   <TtsOriginField editor={ttsOriginEditor} />
+                  <AgentOriginField editor={agentOriginEditor} />
                   <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                   <ExportHistory disabled={historyBusy} />
                   <SettingCell
@@ -154,6 +159,7 @@ const SettingsContent = ({
                   {isMobile ? <ApiOriginConfirm editor={apiOriginEditor} /> : null}
                   {isMobile ? <AsrOriginConfirm editor={asrOriginEditor} /> : null}
                   {isMobile ? <TtsOriginConfirm editor={ttsOriginEditor} /> : null}
+                  {isMobile ? <AgentOriginConfirm editor={agentOriginEditor} /> : null}
                 </>
             )}
           </div>

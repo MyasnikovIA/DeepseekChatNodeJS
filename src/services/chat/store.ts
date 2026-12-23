@@ -11,7 +11,7 @@ import {
   uploadAttachment,
   useUploads,
 } from '../attachments.js'
-import { useSettings } from '../settings.js'
+import { buildSystemPrompt, useSettings } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -952,11 +952,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         )
         // === Берём systemPrompt и temperature из настроек в момент отправки ===
         const settings = useSettings.getState()
+        const systemPrompt = buildSystemPrompt()
         const events = streamMessage(
           settings.apiKey ?? '',
           {
             model: initial.model ?? MODEL,
-            system: settings.systemPrompt,
+            system: systemPrompt,
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             safety_check: SAFETY_CHECK,
