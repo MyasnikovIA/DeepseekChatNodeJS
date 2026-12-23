@@ -797,6 +797,12 @@ export const AgentOriginConfirm = ({ editor }: { editor: AgentOriginEditor }) =>
 const AGENT_HELP_JAVA = String.raw`// Простейший локальный агент (MCP/agent-loop) на Java 17+.
 // Без внешних зависимостей: используется встроенный com.sun.net.httpserver.
 // Запуск: java AgentServer.java
+//
+// Для работы с БД добавьте в <dependencies> файла pom.xml нужные JDBC-драйверы:
+//   <dependency> <groupId>com.oracle.database.jdbc</groupId> <artifactId>ojdbc11</artifactId> <version>23.4.0.24.05</version> </dependency>
+//   <dependency> <groupId>org.postgresql</groupId> <artifactId>postgresql</artifactId> <version>42.7.3</version> </dependency>
+//   <dependency> <groupId>com.mysql</groupId> <artifactId>mysql-connector-j</artifactId> <version>8.4.0</version> </dependency>
+//   <dependency> <groupId>org.xerial</groupId> <artifactId>sqlite-jdbc</artifactId> <version>3.46.0.0</version> </dependency>
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -836,6 +842,16 @@ public class AgentServer {
     // Можно указать несколько ключей; клиент передаёт один из них.
     static final Set<String> API_KEYS = Set.of();
 
+    // === Базы данных ===
+    // alias -> { jdbcUrl, user, password }
+    static final java.util.Map<String, String[]> DATABASES = new java.util.LinkedHashMap<>();
+    static {
+        DATABASES.put("med2des", new String[]{"jdbc:oracle:thin:@//192.168.1.10:1521/ORCL", "user", "pass"});
+        DATABASES.put("pg", new String[]{"jdbc:postgresql://192.168.1.10:5432/mydb", "user", "pass"});
+    }
+    // Алиас БД по умолчанию; если пусто — первая из списка.
+    static final String DEFAULT_DB = "med2des";
+
     public static void main(String[] args) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
         server.createContext("/tools", AgentServer::tools); // GET — промпт-список команд
@@ -844,6 +860,7 @@ public class AgentServer {
         server.createContext("/fs/list", AgentServer::fsList);   // GET — список подкаталогов
         server.createContext("/fs/mkdir", AgentServer::fsMkdir); // POST — создать каталог
         server.createContext("/fs/rmdir", AgentServer::fsRmdir); // POST — удалить каталог
+        server.createContext("/sql", AgentServer::sql);          // POST — выполнить SQL
         server.setExecutor(null);
         server.start();
         System.out.println("Agent: http://localhost:" + PORT);
@@ -908,6 +925,9 @@ public class AgentServer {
             + "1) " + PUBLIC_URL + "/cmd — выполнить команду. Тело: {\"cmd\":\"<команда>\",\"wait\":true|false}\n"
             + "   wait=false — запустить и не ждать ответа; wait=true — дождаться и вернуть stdout.\n"
             + "2) " + PUBLIC_URL + "/file — создать каталог и файл. Тело: {\"path\":\"<путь>\",\"content\":\"<содержимое>\"}\n"
+            + "3) " + PUBLIC_URL + "/sql — выполнить SQL. Тело: {\"alias\":\"<алиас>\",\"sql\":\"<SQL>\"}\n"
+            + "   Доступные БД: " + dbList() + ". По умолчанию: " + defaultDb() + "\n"
+            + "   Результат (таблица) придёт следующим сообщением — используй его в дальнейших рассуждениях.\n"
             + "Чтобы выполнить действие, верни блок:\n"
             + "<agent>{\"tool\":\"cmd\",\"args\":{\"cmd\":\"dir\",\"wait\":true}}</agent>\n"
             + "Можно вернуть несколько блоков подряд — они выполнятся по порядку.\n"
@@ -1056,6 +1076,76 @@ public class AgentServer {
         }
     }
 
+    // POST /sql {"alias":"...","sql":"..."} — выполнить SQL-запрос к БД.
+    static void sql(HttpExchange ex) throws IOException {
+        if (handlePreflight(ex)) return;
+        if (!authorized(ex)) { send(ex, 401, "{\"error\":\"unauthorized\"}"); return; }
+        String body = readBody(ex);
+        String query = str(body, "sql");
+        String alias = str(body, "alias");
+        if (alias.isEmpty()) alias = defaultDb();
+        String[] cfg = DATABASES.get(alias);
+        if (cfg == null) {
+            send(ex, 400, "{\"ok\":false,\"error\":" + json("неизвестная БД: " + alias) + "}");
+            return;
+        }
+        try (java.sql.Connection conn = java.sql.DriverManager.getConnection(cfg[0], cfg[1], cfg[2]);
+             java.sql.Statement st = conn.createStatement()) {
+            if (!st.execute(query)) {
+                send(ex, 200, "{\"ok\":true,\"alias\":" + json(alias)
+                    + ",\"output\":" + json("OK") + "}");
+                return;
+            }
+            try (java.sql.ResultSet rs = st.getResultSet()) {
+                java.sql.ResultSetMetaData md = rs.getMetaData();
+                int cols = md.getColumnCount();
+                StringBuilder out = new StringBuilder();
+                out.append("| ");
+                for (int i = 1; i <= cols; i++) {
+                    if (i > 1) out.append(" | ");
+                    out.append(mdCell(md.getColumnLabel(i)));
+                }
+                out.append(" |\n|");
+                for (int i = 1; i <= cols; i++) out.append(" --- |");
+                out.append('\n');
+                int rows = 0;
+                while (rs.next() && rows < 200) {
+                    out.append("| ");
+                    for (int i = 1; i <= cols; i++) {
+                        if (i > 1) out.append(" | ");
+                        out.append(mdCell(rs.getString(i)));
+                    }
+                    out.append(" |\n");
+                    rows++;
+                }
+                send(ex, 200, "{\"ok\":true,\"alias\":" + json(alias)
+                    + ",\"output\":" + json(out.toString()) + "}");
+            }
+        } catch (Exception e) {
+            send(ex, 500, "{\"ok\":false,\"error\":" + json(String.valueOf(e.getMessage())) + "}");
+        }
+    }
+
+    static String defaultDb() {
+        if (!DEFAULT_DB.isEmpty() && DATABASES.containsKey(DEFAULT_DB)) return DEFAULT_DB;
+        return DATABASES.isEmpty() ? "" : DATABASES.keySet().iterator().next();
+    }
+
+    static String dbList() {
+        StringBuilder sb = new StringBuilder();
+        for (String a : DATABASES.keySet()) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(a);
+            if (a.equals(defaultDb())) sb.append(" (по умолчанию)");
+        }
+        return sb.toString();
+    }
+
+    static String mdCell(String v) {
+        return v == null ? "" : v.replace("\\", "\\\\").replace("|", "\\|")
+            .replace("\r", " ").replace("\n", " ");
+    }
+
     static String readBody(HttpExchange ex) throws IOException {
         return new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     }
@@ -1099,6 +1189,10 @@ public class AgentServer {
 const AGENT_HELP_PYTHON = String.raw`# Простейший локальный агент (MCP/agent-loop) на Python 3.8+.
 # Без внешних зависимостей (только стандартная библиотека).
 # Запуск: python agent.py
+#
+# Для работы с БД установите драйверы (pip):
+#   pip install oracledb psycopg2-binary pymysql
+#   sqlite3 входит в стандартную библиотеку Python
 
 import json
 import os
@@ -1131,6 +1225,70 @@ ALLOW_ALL = False
 # Пустой список — авторизация не требуется.
 # Можно указать несколько ключей; клиент передаёт один из них.
 API_KEYS = []
+
+# === Базы данных ===
+# alias -> параметры подключения
+DATABASES = {
+    "med2des": {"kind": "oracle", "dsn": "192.168.1.10:1521/ORCL", "user": "user", "password": "pass"},
+    "pg": {"kind": "postgresql", "host": "192.168.1.10", "port": 5432, "db": "mydb", "user": "user", "password": "pass"},
+    "lite": {"kind": "sqlite", "path": os.path.join(WORK_DIR, "agent.db")},
+}
+# Алиас БД по умолчанию; если не указан — первая из списка.
+DEFAULT_DB = "med2des"
+
+
+def default_db():
+    if DEFAULT_DB in DATABASES:
+        return DEFAULT_DB
+    return next(iter(DATABASES)) if DATABASES else ""
+
+
+def db_prompt_text():
+    names = []
+    for name in DATABASES:
+        names.append(name + (" (по умолчанию)" if name == default_db() else ""))
+    return ", ".join(names)
+
+
+def md_cell(v):
+    return "" if v is None else str(v).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def sql_query(alias, query):
+    cfg = DATABASES[alias]
+    kind = cfg["kind"]
+    if kind == "oracle":
+        import oracledb
+        conn = oracledb.connect(user=cfg["user"], password=cfg["password"], dsn=cfg["dsn"])
+    elif kind == "postgresql":
+        import psycopg2
+        conn = psycopg2.connect(host=cfg["host"], port=cfg["port"], dbname=cfg["db"],
+                                user=cfg["user"], password=cfg["password"])
+    elif kind == "mysql":
+        import pymysql
+        conn = pymysql.connect(host=cfg["host"], port=cfg["port"], database=cfg["db"],
+                               user=cfg["user"], password=cfg["password"])
+    elif kind == "sqlite":
+        import sqlite3
+        conn = sqlite3.connect(cfg["path"])
+    else:
+        raise ValueError("неизвестный тип БД: " + kind)
+    cur = conn.cursor()
+    try:
+        cur.execute(query)
+        if cur.description:
+            cols = [d[0] for d in cur.description]
+            rows = cur.fetchmany(200)
+            lines = ["| " + " | ".join(md_cell(c) for c in cols) + " |",
+                     "| " + " | ".join("---" for _ in cols) + " |"]
+            for row in rows:
+                lines.append("| " + " | ".join(md_cell(v) for v in row) + " |")
+            return "\n".join(lines)
+        conn.commit()
+        return "OK"
+    finally:
+        cur.close()
+        conn.close()
 
 
 def allowed_origin(origin):
@@ -1208,6 +1366,9 @@ class Handler(BaseHTTPRequestHandler):
             "1) " + PUBLIC_URL + "/cmd — выполнить команду. Тело: {\"cmd\":\"<команда>\",\"wait\":true|false}\n"
             "   wait=false — запустить и не ждать ответа; wait=true — дождаться и вернуть stdout.\n"
             "2) " + PUBLIC_URL + "/file — создать каталог и файл. Тело: {\"path\":\"<путь>\",\"content\":\"<содержимое>\"}\n"
+            "3) " + PUBLIC_URL + "/sql — выполнить SQL. Тело: {\"alias\":\"<алиас>\",\"sql\":\"<SQL>\"}\n"
+            "   Доступные БД: " + db_prompt_text() + ". По умолчанию: " + default_db() + "\n"
+            "   Результат (таблица) придёт следующим сообщением — используй его в дальнейших рассуждениях.\n"
             "Чтобы выполнить действие, верни блок:\n"
             "<agent>{\"tool\":\"cmd\",\"args\":{\"cmd\":\"dir\",\"wait\":true}}</agent>\n"
             "Можно вернуть несколько блоков подряд — они выполнятся по порядку.\n"
@@ -1232,6 +1393,8 @@ class Handler(BaseHTTPRequestHandler):
             self._fs_mkdir(data)
         elif self.path == "/fs/rmdir":
             self._fs_rmdir(data)
+        elif self.path == "/sql":
+            self._sql(data)
         else:
             self._send(404, {"error": "not found"})
 
@@ -1322,6 +1485,18 @@ class Handler(BaseHTTPRequestHandler):
             if os.path.isdir(path):
                 shutil.rmtree(path)
             self._send(200, {"ok": True})
+        except Exception as e:
+            self._send(500, {"ok": False, "error": str(e)})
+
+    def _sql(self, data):
+        query = str(data.get("sql", ""))
+        alias = str(data.get("alias") or "") or default_db()
+        if alias not in DATABASES:
+            self._send(400, {"ok": False, "error": "неизвестная БД: " + alias})
+            return
+        try:
+            output = sql_query(alias, query)
+            self._send(200, {"ok": True, "alias": alias, "output": output})
         except Exception as e:
             self._send(500, {"ok": False, "error": str(e)})
 

@@ -115,3 +115,26 @@ export const deleteAgentDir = async (
     throw new Error(`agent-http-${resp.status}`)
   }
 }
+
+/** Выполнить SQL через агента; возвращает текстовый результат запроса. */
+export const runAgentSql = async (
+  agentOrigin: string,
+  apiKey: string | undefined,
+  sql: string,
+  alias?: string
+): Promise<string> => {
+  const origin = agentOriginOf(agentOrigin)
+  const resp = await fetch(`${origin}/sql`, {
+    method: 'POST',
+    headers: agentHeaders(apiKey, true),
+    body: JSON.stringify({ sql, alias }),
+  })
+  if (!resp.ok) {
+    throw new Error(`agent-http-${resp.status}`)
+  }
+  const data = (await resp.json()) as { ok?: boolean; output?: unknown; error?: unknown }
+  if (data.ok && typeof data.output === 'string') {
+    return data.output
+  }
+  throw new Error(typeof data.error === 'string' ? data.error : 'sql-failed')
+}

@@ -72,7 +72,18 @@ const sendAgentCall = async (
       headers,
       body: JSON.stringify(call.args),
     })
-    const output = await resp.text()
+    const text = await resp.text()
+    let output = text
+    try {
+      const data = JSON.parse(text) as { ok?: boolean; output?: unknown; error?: unknown }
+      if (typeof data.output === 'string') {
+        output = data.output
+      } else if (typeof data.error === 'string') {
+        output = data.error
+      }
+    } catch {
+      // Не JSON — оставляем ответ как есть.
+    }
     return { tool: call.tool, ok: resp.ok, output }
   } catch (error) {
     return {
@@ -119,6 +130,6 @@ export const formatAgentResults = (results: AgentResult[]): string =>
     .map((result) => {
       const status = result.ok ? 'ok' : 'error'
       const body = result.output.trim()
-      return `[${result.tool}] ${status}${body ? `\n${body}` : ''}`
+      return `[${result.tool}] ${status}${body ? `\n\n${body}` : ''}`
     })
     .join('\n\n')

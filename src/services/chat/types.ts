@@ -40,6 +40,8 @@ export type UserMessage = MessageBranch & {
   content: string
   files: FileAttachment[]
   createdAt: number
+  /** Результат выполнения инструментов агента: содержимое рендерится как markdown. */
+  agentResult?: boolean
 }
 
 /** 思考块：thinking_delta 累积，签名随 signature_delta 到达；历史轮次的思考服务端会丢弃，不回传 */

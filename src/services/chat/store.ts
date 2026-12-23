@@ -37,6 +37,7 @@ import {
   parseAgentCalls,
   stripAgentCalls,
 } from '../agent/runner.js'
+import { expandSqlFences, hasSqlFences, parseDirectSql, runUserSql } from '../agent/sql.js'
 import {
   toSessionSummary,
   type AssistantMessage,
@@ -574,36 +575,85 @@ export const sendMessage = (targetSessionId: string | null) => {
     return false
   }
   const history = getVisibleMessages(current)
-  const question: UserMessage = {
-    id: createId(),
-    role: 'user',
-    content: text,
-    files: files.map(({ id, serverId, name, size, isImage, mimeType }) => ({
-      id,
-      serverId,
-      imageSizeChecked: isImage,
-      name,
-      size,
-      isImage,
-      mimeType,
-    })),
-    createdAt: now,
-  }
-  const reply = createReply()
-  updateSession(sessionId, (session) => ({
-    ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
-    updatedAt: now,
-  }))
   if (files.length > 0) {
     pendingFiles.set(sessionId, [
       ...(pendingFiles.get(sessionId) ?? []),
       ...files.map(({ id, blob }) => ({ id, blob })),
     ])
   }
-  persist(sessionId)
   clearSentDraft(targetSessionId)
-  void streamReply(sessionId, reply, { history, question })
+  void dispatchUserInput(sessionId, history, text, files)
   return true
+}
+
+/** Разбирает ввод пользователя: SQL-команды/блоки через агента, иначе обычный запрос к LLM. */
+const dispatchUserInput = async (
+  sessionId: string,
+  history: Message[],
+  text: string,
+  files: NonNullable<ReturnType<typeof prepareDraftMessage>>['files']
+) => {
+  const now = Date.now()
+  const questionFiles = files.map(({ id, serverId, name, size, isImage, mimeType }) => ({
+    id,
+    serverId,
+    imageSizeChecked: isImage,
+    name,
+    size,
+    isImage,
+    mimeType,
+  }))
+  let content = text
+
+  if (useSettings.getState().agentOrigin.trim()) {
+    const direct = parseDirectSql(text)
+    if (direct) {
+      // Прямая команда `sql [alias] <query>`: выполняем у агента, без обращения к LLM.
+      const output = await runUserSql(direct.sql, direct.alias)
+      const question: UserMessage = {
+        id: createId(),
+        role: 'user',
+        content: text,
+        files: questionFiles,
+        createdAt: now,
+      }
+      const answer: AssistantMessage = {
+        id: createId(),
+        role: 'assistant',
+        createdAt: Date.now(),
+        model: null,
+        prefix: true,
+        status: 'done',
+        stopReason: 'end_turn',
+        blocks: [{ type: 'text', text: output }],
+      }
+      updateSession(sessionId, (session) => ({
+        ...appendBranch(session, history.at(-1)?.id ?? null, [question, answer]),
+        updatedAt: Date.now(),
+      }))
+      persist(sessionId)
+      return
+    }
+    if (hasSqlFences(text)) {
+      // Блоки ```sql ...```: выполняем и вставляем результаты в сообщение для LLM.
+      content = await expandSqlFences(text)
+    }
+  }
+
+  const question: UserMessage = {
+    id: createId(),
+    role: 'user',
+    content,
+    files: questionFiles,
+    createdAt: now,
+  }
+  const reply = createReply()
+  updateSession(sessionId, (session) => ({
+    ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
+    updatedAt: Date.now(),
+  }))
+  persist(sessionId)
+  void streamReply(sessionId, reply, { history, question })
 }
 
 export const regenerateReply = (sessionId: string, messageId?: string) => {
@@ -1111,6 +1161,7 @@ const runAgentTurn = async (
     content: `Результаты выполнения инструментов агента:\n\n${formatAgentResults(results)}`,
     files: [],
     createdAt: Date.now(),
+    agentResult: true,
   }
   const followUp = createReply()
   updateSession(sessionId, (session) => ({
