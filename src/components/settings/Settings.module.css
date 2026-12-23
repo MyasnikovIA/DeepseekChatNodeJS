@@ -463,6 +463,30 @@
   }
 }
 
+.agentWorkDirRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agentWorkDirPick {
+  flex-shrink: 0;
+  width: 42px;
+  height: var(--ds-control-height-xl);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 22px;
+  background-color: var(--dsw-specific-login-input);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
 .helpContent {
   display: flex;
   flex-direction: column;
@@ -494,6 +518,38 @@
   line-height: 18px;
   white-space: pre;
   overflow-x: auto;
+}
+
+.helpCodeWrap {
+  position: relative;
+}
+
+.helpCodeCopy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--dsw-alias-label-primary);
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
 }
 
 .helpDialog {
@@ -535,6 +591,131 @@
   border-color: var(--dsw-alias-brand-primary);
   background-color: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
+}
+
+/* ===== Выбор рабочего каталога агента ===== */
+
+.dirPickerDialog {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  height: 80vh;
+  max-height: 80vh;
+}
+
+.dirPickerMain {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dirPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dirPickerPath {
+  overflow: hidden;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background-color: var(--dsw-specific-login-input);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dirPickerToolbar {
+  display: flex;
+  gap: 8px;
+}
+
+.dirPickerRoots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dirPickerRoot {
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.dirPickerList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 120px;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.dirPickerItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dirPickerEnter {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.dirPickerDelete {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover-danger);
+    color: var(--dsw-alias-state-error-primary);
+  }
 }
 
 @media not all and (min-width: 768px) {

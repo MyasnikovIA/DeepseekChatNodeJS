@@ -26,9 +26,17 @@ import {
   applyEvent,
   canContinueReply,
   getContextRounds,
+  getReplyText,
   settleReply,
   toRequestMessages,
 } from './reply.js'
+import {
+  executeAgentCalls,
+  formatAgentResults,
+  hasAgentCalls,
+  parseAgentCalls,
+  stripAgentCalls,
+} from '../agent/runner.js'
 import {
   toSessionSummary,
   type AssistantMessage,
@@ -49,6 +57,10 @@ const SAFETY_CHECK = { level: 'high' } as const
 const FILE_RETRY_LIMIT = 2
 /** 退避基数，第 n 次重试等待 2^n 倍；连续失败达到上限就放弃，把原始报错展示出来 */
 const FILE_RETRY_BASE_DELAY = 1000
+/** 代理循环最大轮次：回答里最多连续执行这么多次 <agent> 调用后继续追问。 */
+const AGENT_MAX_TURNS = 6
+/** 回答仅含 <agent> 调用、剥离后为空时，占位避免该轮次被上下文裁剪。 */
+const AGENT_BUSY_PLACEHOLDER = 'Выполняю действия через агента…'
 
 /** 阅读链接始终开启，智能搜索开关控制是否另行声明搜索工具（含边想边搜）。 */
 const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
@@ -915,7 +927,12 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
     signal.addEventListener('abort', onAbort, { once: true })
   })
 
-const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
+const streamReply = async (
+  sessionId: string,
+  initial: AssistantMessage,
+  request: Request,
+  depth = 0
+) => {
   const controller = new AbortController()
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
@@ -1047,4 +1064,64 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     }))
     persist(sessionId)
   }
+
+  // === Агентный цикл: после завершения ответа выполнить <agent>-вызовы и продолжить ===
+  await runAgentTurn(sessionId, reply, request, depth)
+}
+
+/** 执行助手回复里的 <agent> 工具调用，并在有结果时发起追问。 */
+const runAgentTurn = async (
+  sessionId: string,
+  reply: AssistantMessage,
+  request: Request,
+  depth: number
+) => {
+  if (depth >= AGENT_MAX_TURNS || reply.status !== 'done') {
+    return
+  }
+  const text = getReplyText(reply)
+  if (!hasAgentCalls(text) || !useSettings.getState().agentOrigin.trim()) {
+    return
+  }
+  const calls = parseAgentCalls(text)
+  if (calls.length === 0) {
+    return
+  }
+
+  // Убираем сырые <agent>-блоки из видимого ответа; пустой текст заменяем заглушкой.
+  const cleaned = stripAgentCalls(text) || AGENT_BUSY_PLACEHOLDER
+  const nextReply: AssistantMessage = {
+    ...reply,
+    blocks: [
+      ...reply.blocks.filter((block) => block.type !== 'text'),
+      { type: 'text' as const, text: cleaned },
+    ],
+  }
+  updateReply(sessionId, nextReply)
+
+  const results = await executeAgentCalls(calls)
+  if (results.length === 0) {
+    persist(sessionId)
+    return
+  }
+
+  const question: UserMessage = {
+    id: createId(),
+    role: 'user',
+    content: `Результаты выполнения инструментов агента:\n\n${formatAgentResults(results)}`,
+    files: [],
+    createdAt: Date.now(),
+  }
+  const followUp = createReply()
+  updateSession(sessionId, (session) => ({
+    ...appendBranch(session, nextReply.id, [question, followUp]),
+    updatedAt: Date.now(),
+  }))
+  persist(sessionId)
+  await streamReply(
+    sessionId,
+    followUp,
+    { history: [...request.history, request.question, nextReply], question },
+    depth + 1
+  )
 }

@@ -20,6 +20,8 @@ type Settings = {
   agentPrompt: string
   /** Ключ(и) доступа к агенту; пусто — без авторизации. Можно через запятую. */
   agentApiKey: string
+  /** Рабочий каталог агента: в нём по умолчанию выполняются команды и создаются файлы. */
+  agentWorkDir: string
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -43,6 +45,7 @@ const KEYS = {
   agentOrigin: 'chat-demo:agent-origin',
   agentPrompt: 'chat-demo:agent-prompt',
   agentApiKey: 'chat-demo:agent-api-key',
+  agentWorkDir: 'chat-demo:agent-workdir',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -191,6 +194,7 @@ export const useSettings = create<Settings>(() => ({
   agentOrigin: initialAgentOrigin(),
   agentPrompt: read(KEYS.agentPrompt) ?? '',
   agentApiKey: read(KEYS.agentApiKey) ?? '',
+  agentWorkDir: read(KEYS.agentWorkDir) ?? '',
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -282,6 +286,12 @@ export const setAgentPrompt = (agentPrompt: string) => {
 export const setAgentApiKey = (agentApiKey: string) => {
   write(KEYS.agentApiKey, agentApiKey)
   useSettings.setState({ agentApiKey })
+}
+
+/** Сохранить рабочий каталог агента. */
+export const setAgentWorkDir = (agentWorkDir: string) => {
+  write(KEYS.agentWorkDir, agentWorkDir)
+  useSettings.setState({ agentWorkDir })
 }
 
 /** Итоговый системный промпт: базовый + промпт агента (если он подключён). */

@@ -1,21 +1,30 @@
 import clsx from 'clsx'
 import { useState } from 'react'
-import { IconEditOutline16, IconLoadingOutline16 } from '../base/icons.js'
+import {
+  IconCheckOutline16,
+  IconCopyOutline16,
+  IconEditOutline16,
+  IconLoadingOutline16,
+} from '../base/icons.js'
 import {
   setApiOrigin,
   setAgentApiKey,
   setAgentOrigin,
   setAgentPrompt,
+  setAgentWorkDir,
   setAsrOrigin,
   setTtsOrigin,
   useSettings,
 } from '../../services/settings.js'
 import { fetchAgentPrompt } from '../../services/api/agent.js'
+import { copyText } from '../../utils/clipboard.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { IconButton } from '../base/IconButton.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
+import { showToast } from '../base/toastState.js'
 import { useApiKeyForm } from './useApiKeyForm.js'
+import { AgentDirPicker } from './AgentDirPicker.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './Settings.module.css'
 
@@ -521,11 +530,11 @@ const useAgentOriginForm = () => {
   const submit = (onSaved?: () => void) => {
     const trimmed = value.trim()
     if (!trimmed) {
-      setError(t('agentOriginInvalid') || 'Некорректный адрес агента, укажите http(s) URL')
+      setError('Некорректный адрес агента, укажите http(s) URL')
       return false
     }
     if (!setAgentOrigin(trimmed)) {
-      setError(t('agentOriginInvalid') || 'Некорректный адрес агента, укажите http(s) URL')
+      setError('Некорректный адрес агента, укажите http(s) URL')
       return false
     }
     setError(null)
@@ -542,25 +551,32 @@ export const useAgentOriginEditor = () => {
   const [editing, setEditing] = useState(false)
   const [checking, setChecking] = useState(false)
   const [status, setStatus] = useState<AgentStatus>('idle')
+  const [checkError, setCheckError] = useState<string | null>(null)
   const form = useAgentOriginForm()
   const saved = useSettings((state) => state.agentOrigin)
   const prompt = useSettings((state) => state.agentPrompt)
   const apiKey = useSettings((state) => state.agentApiKey)
+  const workDir = useSettings((state) => state.agentWorkDir)
 
   const check = async () => {
-    const origin = saved.trim()
+    // Берём актуальные значения из стора: агент мог быть только что сохранён.
+    const origin = useSettings.getState().agentOrigin.trim()
+    const apiKey = useSettings.getState().agentApiKey
     if (!origin) {
       setStatus('error')
+      setCheckError('агент не настроен')
       return
     }
     setChecking(true)
     setStatus('idle')
+    setCheckError(null)
     try {
       const p = await fetchAgentPrompt(origin, apiKey)
       setAgentPrompt(p)
       setStatus('ok')
-    } catch {
+    } catch (error) {
       setStatus('error')
+      setCheckError(error instanceof Error ? error.message : String(error))
     } finally {
       setChecking(false)
     }
@@ -575,8 +591,10 @@ export const useAgentOriginEditor = () => {
     checking,
     status,
     check,
+    checkError,
     prompt,
     apiKey,
+    workDir,
   }
 }
 
@@ -586,34 +604,50 @@ type AgentOriginEditor = ReturnType<typeof useAgentOriginEditor>
 export const AgentOriginField = ({ editor }: { editor: AgentOriginEditor }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
-  const { form, saved, editing, setEditing, showInput, checking, status, check, prompt, apiKey } =
-    editor
+  const {
+    form,
+    saved,
+    editing,
+    setEditing,
+    showInput,
+    checking,
+    status,
+    check,
+    checkError,
+    prompt,
+    apiKey,
+    workDir,
+  } = editor
   const [helpOpen, setHelpOpen] = useState(false)
+  const [dirPickerOpen, setDirPickerOpen] = useState(false)
 
   const finish = () => {
-    form.submit(() => setEditing(false))
+    if (form.submit(() => setEditing(false))) {
+      // После сохранения сразу проверяем агента, чтобы промпт точно подтянулся.
+      void check()
+    }
   }
 
   const statusText =
     status === 'ok'
-      ? t('agentConnected') || 'Агент подключён — промпт добавлен к системному'
+      ? 'Агент подключён — промпт добавлен к системному'
       : status === 'error'
-        ? t('agentCheckFailed') || 'Агент недоступен. Проверьте адрес и что агент запущен'
+        ? 'Агент недоступен. Проверьте адрес и что агент запущен'
         : null
 
   return (
     <div className={styles.cell}>
       <div className={styles.apiKey}>
-        <div className={styles.label}>{t('agentOriginLabel') || 'Адрес локального агента'}</div>
+        <div className={styles.label}>Адрес локального агента</div>
         {!editing ? (
           <div className={styles.apiKeySaved}>
             <span className={styles.apiOriginValue} title={saved}>
-              {saved || (t('agentOriginEmpty') || 'Не настроен')}
+              {saved || 'Не настроен'}
             </span>
             <IconButton
               tone="primary"
               icon={<IconEditOutline16 />}
-              tooltip={t('agentOriginEdit') || 'Изменить адрес агента'}
+              tooltip="Изменить адрес агента"
               onClick={() => {
                 form.setValue(saved)
                 setEditing(true)
@@ -624,7 +658,7 @@ export const AgentOriginField = ({ editor }: { editor: AgentOriginEditor }) => {
           <div className={styles.apiKeyInput}>
             <input
               type="url"
-              placeholder={t('agentOriginPlaceholder') || 'Например http://localhost:8086'}
+              placeholder="Например http://localhost:8086"
               autoComplete="off"
               spellCheck={false}
               autoFocus={!isMobile}
@@ -662,17 +696,43 @@ export const AgentOriginField = ({ editor }: { editor: AgentOriginEditor }) => {
 
         <div className={styles.agentApiKeyRow}>
           <span className={styles.label}>
-            {t('agentApiKeyLabel') || 'API-ключ агента (необязательно)'}
+            API-ключ агента (необязательно)
           </span>
           <input
             type="password"
             className={styles.agentApiKeyInput}
-            placeholder={t('agentApiKeyPlaceholder') || 'Ключ, если агент его требует'}
+            placeholder="Ключ, если агент его требует"
             autoComplete="off"
             spellCheck={false}
             value={apiKey}
             onChange={(event) => setAgentApiKey(event.target.value)}
           />
+        </div>
+
+        <div className={styles.agentApiKeyRow}>
+          <span className={styles.label}>Рабочий каталог агента</span>
+          <div className={styles.agentWorkDirRow}>
+            <input
+              type="text"
+              className={styles.agentApiKeyInput}
+              placeholder="Например C:\\agent_demo"
+              autoComplete="off"
+              spellCheck={false}
+              value={workDir}
+              onChange={(event) => setAgentWorkDir(event.target.value)}
+            />
+            <button
+              type="button"
+              className={styles.agentWorkDirPick}
+              title="Выбрать каталог"
+              onClick={() => setDirPickerOpen(true)}
+            >
+              …
+            </button>
+          </div>
+          <span className={styles.description}>
+            В этом каталоге по умолчанию выполняются команды и создаются файлы.
+          </span>
         </div>
 
         <div className={styles.agentRow}>
@@ -685,20 +745,30 @@ export const AgentOriginField = ({ editor }: { editor: AgentOriginEditor }) => {
           >
             {checking ? <IconLoadingOutline16 /> : null}
             {checking
-              ? t('agentChecking') || 'Проверка…'
-              : t('agentCheck') || 'Проверить агента'}
+              ? 'Проверка…'
+              : 'Проверить агента'}
           </Button>
           <Button variant="outlined" size="m" className={styles.cellButton} onClick={() => setHelpOpen(true)}>
-            {t('agentHelp') || 'Справка'}
+            Справка
           </Button>
           {statusText ? (
-            <span className={status === 'ok' ? styles.agentStatusOk : styles.error}>{statusText}</span>
+            <span className={status === 'ok' ? styles.agentStatusOk : styles.error}>
+              {statusText}
+              {status === 'error' && checkError ? ` (${checkError})` : ''}
+            </span>
           ) : null}
         </div>
 
         {prompt ? <pre className={styles.agentPrompt}>{prompt}</pre> : null}
       </div>
       {helpOpen ? <AgentHelp onClose={() => setHelpOpen(false)} /> : null}
+      {dirPickerOpen ? (
+        <AgentDirPicker
+          initialPath={workDir}
+          onSelect={setAgentWorkDir}
+          onClose={() => setDirPickerOpen(false)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -730,6 +800,7 @@ const AGENT_HELP_JAVA = String.raw`// Простейший локальный а
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -740,7 +811,15 @@ import java.util.List;
 import java.util.Set;
 
 public class AgentServer {
-    static final int PORT = 8086;
+    static final int PORT = 8089;
+    // Публичный адрес агента — его увидит LLM в промпте. Для доступа из интернета
+    // укажите внешний адрес, например "http://192.168.1.10:8089" или https-домен.
+    static final String PUBLIC_URL = "http://localhost:" + PORT;
+    // Каталог по умолчанию, в котором выполняются команды и создаются файлы.
+    // Клиент может переопределить его полем "cwd" в теле запроса.
+    static final String WORK_DIR = System.getProperty("os.name").toLowerCase().contains("win")
+        ? "C:\\agent_demo"
+        : System.getProperty("user.home") + "/agent_demo";
 
     // === Настройки доступа (CORS) ===
     // Список адресов (Origin), с которых разрешены запросы.
@@ -762,6 +841,9 @@ public class AgentServer {
         server.createContext("/tools", AgentServer::tools); // GET — промпт-список команд
         server.createContext("/cmd", AgentServer::cmd);     // POST — выполнить команду
         server.createContext("/file", AgentServer::file);   // POST — создать файл
+        server.createContext("/fs/list", AgentServer::fsList);   // GET — список подкаталогов
+        server.createContext("/fs/mkdir", AgentServer::fsMkdir); // POST — создать каталог
+        server.createContext("/fs/rmdir", AgentServer::fsRmdir); // POST — удалить каталог
         server.setExecutor(null);
         server.start();
         System.out.println("Agent: http://localhost:" + PORT);
@@ -819,11 +901,19 @@ public class AgentServer {
     static void tools(HttpExchange ex) throws IOException {
         if (handlePreflight(ex)) return;
         if (!authorized(ex)) { send(ex, 401, "{\"error\":\"unauthorized\"}"); return; }
-        String prompt = "Доступные инструменты локального агента:\n"
-            + "1) POST /cmd {\"cmd\":\"...\",\"wait\":false} — выполнить команду (cmd.exe/sh).\n"
-            + "   wait=false — запустить и не ждать ответ; wait=true — вернуть stdout.\n"
-            + "2) POST /file {\"path\":\"каталог/имя\",\"content\":\"...\",\"ext\":\"txt\"} — создать файл.\n"
-            + "Формат вызова — JSON, по завершении списка команд отправь сводку результатов.";
+        String prompt = "Ты можешь выполнять действия на этой машине через локальный агент.\n"
+            + "Базовый URL агента: " + PUBLIC_URL + "\n"
+            + "Рабочий каталог по умолчанию: " + WORK_DIR + "\n"
+            + "Инструменты (HTTP POST, Content-Type: application/json):\n"
+            + "1) " + PUBLIC_URL + "/cmd — выполнить команду. Тело: {\"cmd\":\"<команда>\",\"wait\":true|false}\n"
+            + "   wait=false — запустить и не ждать ответа; wait=true — дождаться и вернуть stdout.\n"
+            + "2) " + PUBLIC_URL + "/file — создать каталог и файл. Тело: {\"path\":\"<путь>\",\"content\":\"<содержимое>\"}\n"
+            + "Чтобы выполнить действие, верни блок:\n"
+            + "<agent>{\"tool\":\"cmd\",\"args\":{\"cmd\":\"dir\",\"wait\":true}}</agent>\n"
+            + "Можно вернуть несколько блоков подряд — они выполнятся по порядку.\n"
+            + "В поле wait укажи, нужно ли ждать ответа: wait=false — запусти и не жди;\n"
+            + "wait=true — дождись. Для wait=true результаты придут следующим сообщением, "
+            + "продолжай с их учётом.";
         send(ex, 200, "{\"prompt\":" + json(prompt) + "}");
     }
 
@@ -834,11 +924,15 @@ public class AgentServer {
         String body = readBody(ex);
         String command = str(body, "cmd");
         boolean wait = boolFlag(body, "wait");
+        String cwd = str(body, "cwd");
+        if (cwd.isEmpty()) cwd = WORK_DIR;
         try {
+            Files.createDirectories(Path.of(cwd));
             boolean windows = System.getProperty("os.name").toLowerCase().contains("win");
             ProcessBuilder pb = windows
-                ? new ProcessBuilder("cmd.exe", "/c", command)
+                ? new ProcessBuilder("cmd.exe", "/c", "chcp 65001>nul & " + command)
                 : new ProcessBuilder("sh", "-c", command);
+            pb.directory(new File(cwd));
             pb.redirectErrorStream(true);
             Process p = pb.start();
             if (!wait) {
@@ -861,13 +955,102 @@ public class AgentServer {
         String body = readBody(ex);
         String path = str(body, "path");
         String content = str(body, "content");
+        String cwd = str(body, "cwd");
+        if (cwd.isEmpty()) cwd = WORK_DIR;
         try {
-            Path file = Path.of(path).toAbsolutePath();
+            Path file = Path.of(path);
+            if (!file.isAbsolute()) {
+                file = Path.of(cwd).resolve(file);
+            }
+            file = file.toAbsolutePath();
             if (file.getParent() != null) {
                 Files.createDirectories(file.getParent());
             }
             Files.writeString(file, content, StandardCharsets.UTF_8);
             send(ex, 200, "{\"ok\":true,\"path\":" + json(file.toString()) + "}");
+        } catch (Exception e) {
+            send(ex, 500, "{\"ok\":false,\"error\":" + json(String.valueOf(e.getMessage())) + "}");
+        }
+    }
+
+    // GET /fs/list?path=... — список подкаталогов и корней дисков.
+    static void fsList(HttpExchange ex) throws IOException {
+        if (handlePreflight(ex)) return;
+        if (!authorized(ex)) { send(ex, 401, "{\"error\":\"unauthorized\"}"); return; }
+        String path = queryParam(ex.getRequestURI().getRawQuery(), "path");
+        if (path == null || path.isEmpty()) path = WORK_DIR;
+        File dir = new File(path);
+        if (!dir.exists() || !dir.isDirectory()) dir = new File(System.getProperty("user.home"));
+        java.util.List<String> items = new java.util.ArrayList<>();
+        File[] children = dir.listFiles();
+        if (children != null) {
+            java.util.Arrays.sort(children,
+                java.util.Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+            for (File c : children) {
+                if (c.isDirectory()) {
+                    items.add("{\"name\":" + json(c.getName())
+                        + ",\"path\":" + json(c.getAbsolutePath()) + "}");
+                }
+            }
+        }
+        String parent = dir.getParentFile() != null
+            ? json(dir.getParentFile().getAbsolutePath())
+            : "null";
+        StringBuilder roots = new StringBuilder("[");
+        File[] rs = File.listRoots();
+        if (rs != null) {
+            for (int i = 0; i < rs.length; i++) {
+                if (i > 0) roots.append(',');
+                roots.append(json(rs[i].getAbsolutePath()));
+            }
+        }
+        roots.append(']');
+        send(ex, 200, "{\"ok\":true,\"path\":" + json(dir.getAbsolutePath())
+            + ",\"parent\":" + parent
+            + ",\"roots\":" + roots
+            + ",\"dirs\":[" + String.join(",", items) + "]}");
+    }
+
+    static String queryParam(String query, String name) {
+        if (query == null) return null;
+        for (String pair : query.split("&")) {
+            int i = pair.indexOf('=');
+            if (i > 0 && pair.substring(0, i).equals(name)) {
+                return java.net.URLDecoder.decode(pair.substring(i + 1), StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    // POST /fs/mkdir {"path":"..."} — создать каталог.
+    static void fsMkdir(HttpExchange ex) throws IOException {
+        if (handlePreflight(ex)) return;
+        if (!authorized(ex)) { send(ex, 401, "{\"error\":\"unauthorized\"}"); return; }
+        String path = str(readBody(ex), "path");
+        try {
+            Path p = Path.of(path).toAbsolutePath();
+            Files.createDirectories(p);
+            send(ex, 200, "{\"ok\":true,\"path\":" + json(p.toString()) + "}");
+        } catch (Exception e) {
+            send(ex, 500, "{\"ok\":false,\"error\":" + json(String.valueOf(e.getMessage())) + "}");
+        }
+    }
+
+    // POST /fs/rmdir {"path":"..."} — удалить каталог рекурсивно.
+    static void fsRmdir(HttpExchange ex) throws IOException {
+        if (handlePreflight(ex)) return;
+        if (!authorized(ex)) { send(ex, 401, "{\"error\":\"unauthorized\"}"); return; }
+        String path = str(readBody(ex), "path");
+        try {
+            Path p = Path.of(path);
+            if (Files.isDirectory(p)) {
+                try (java.util.stream.Stream<Path> walk = Files.walk(p)) {
+                    walk.sorted(java.util.Comparator.reverseOrder()).forEach(f -> {
+                        try { Files.delete(f); } catch (IOException ignored) {}
+                    });
+                }
+            }
+            send(ex, 200, "{\"ok\":true}");
         } catch (Exception e) {
             send(ex, 500, "{\"ok\":false,\"error\":" + json(String.valueOf(e.getMessage())) + "}");
         }
@@ -922,7 +1105,17 @@ import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-PORT = 8086
+PORT = 8089
+# Публичный адрес агента — его увидит LLM в промпте. Для доступа из интернета
+# укажите внешний адрес, например "http://192.168.1.10:8089" или https-домен.
+PUBLIC_URL = "http://localhost:" + str(PORT)
+# Каталог по умолчанию, в котором выполняются команды и создаются файлы.
+# Клиент может переопределить его полем "cwd" в теле запроса.
+WORK_DIR = (
+    os.path.join(os.path.expanduser("~"), "agent_demo")
+    if os.name != "nt"
+    else r"C:\agent_demo"
+)
 
 # === Настройки доступа (CORS) ===
 # Список адресов (Origin), с которых разрешены запросы.
@@ -995,6 +1188,12 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
+        if self.path.startswith("/fs/list"):
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
+                return
+            self._fs_list()
+            return
         if self.path != "/tools":
             self._send(404, {"error": "not found"})
             return
@@ -1002,11 +1201,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "unauthorized"})
             return
         prompt = (
-            "Доступные инструменты локального агента:\n"
-            "1) POST /cmd {\"cmd\":\"...\",\"wait\":false} — выполнить команду (cmd.exe/sh).\n"
-            "   wait=false — запустить и не ждать ответ; wait=true — вернуть stdout.\n"
-            "2) POST /file {\"path\":\"каталог/имя\",\"content\":\"...\",\"ext\":\"txt\"} — создать файл.\n"
-            "Формат вызова — JSON, по завершении списка команд отправь сводку результатов."
+            "Ты можешь выполнять действия на этой машине через локальный агент.\n"
+            "Базовый URL агента: " + PUBLIC_URL + "\n"
+            "Рабочий каталог по умолчанию: " + WORK_DIR + "\n"
+            "Инструменты (HTTP POST, Content-Type: application/json):\n"
+            "1) " + PUBLIC_URL + "/cmd — выполнить команду. Тело: {\"cmd\":\"<команда>\",\"wait\":true|false}\n"
+            "   wait=false — запустить и не ждать ответа; wait=true — дождаться и вернуть stdout.\n"
+            "2) " + PUBLIC_URL + "/file — создать каталог и файл. Тело: {\"path\":\"<путь>\",\"content\":\"<содержимое>\"}\n"
+            "Чтобы выполнить действие, верни блок:\n"
+            "<agent>{\"tool\":\"cmd\",\"args\":{\"cmd\":\"dir\",\"wait\":true}}</agent>\n"
+            "Можно вернуть несколько блоков подряд — они выполнятся по порядку.\n"
+            "В поле wait укажи, нужно ли ждать ответа: wait=false — запусти и не жди;\n"
+            "wait=true — дождись. Для wait=true результаты придут следующим сообщением, "
+            "продолжай с их учётом."
         )
         self._send(200, {"prompt": prompt})
 
@@ -1021,19 +1228,36 @@ class Handler(BaseHTTPRequestHandler):
             self._cmd(data)
         elif self.path == "/file":
             self._file(data)
+        elif self.path == "/fs/mkdir":
+            self._fs_mkdir(data)
+        elif self.path == "/fs/rmdir":
+            self._fs_rmdir(data)
         else:
             self._send(404, {"error": "not found"})
 
     def _cmd(self, data):
         command = str(data.get("cmd", ""))
         wait = bool(data.get("wait", False))
-        shell = ["cmd.exe", "/c", command] if os.name == "nt" else ["sh", "-c", command]
+        cwd = str(data.get("cwd") or "") or WORK_DIR
+        shell = (
+            ["cmd.exe", "/c", "chcp 65001>nul & " + command]
+            if os.name == "nt"
+            else ["sh", "-c", command]
+        )
         try:
+            os.makedirs(cwd, exist_ok=True)
             if wait:
-                p = subprocess.run(shell, capture_output=True, text=True)
+                p = subprocess.run(
+                    shell,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=cwd,
+                )
                 self._send(200, {"ok": True, "exit": p.returncode, "output": p.stdout + p.stderr})
             else:
-                subprocess.Popen(shell)
+                subprocess.Popen(shell, cwd=cwd)
                 self._send(200, {"ok": True, "waited": False})
         except Exception as e:
             self._send(500, {"ok": False, "error": str(e)})
@@ -1041,11 +1265,63 @@ class Handler(BaseHTTPRequestHandler):
     def _file(self, data):
         path = str(data.get("path", ""))
         content = str(data.get("content", ""))
+        cwd = str(data.get("cwd") or "") or WORK_DIR
         try:
+            if not os.path.isabs(path):
+                path = os.path.join(cwd, path)
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
             self._send(200, {"ok": True, "path": os.path.abspath(path)})
+        except Exception as e:
+            self._send(500, {"ok": False, "error": str(e)})
+
+    def _fs_list(self):
+        from urllib.parse import urlparse, parse_qs
+
+        q = parse_qs(urlparse(self.path).query)
+        path = (q.get("path") or [""])[0] or WORK_DIR
+        if not path or not os.path.isdir(path):
+            path = os.path.expanduser("~")
+        roots = ["/"]
+        if os.name == "nt":
+            import string
+
+            roots = [letter + ":\\" for letter in string.ascii_uppercase
+                     if os.path.exists(letter + ":\\")]
+        dirs = []
+        try:
+            for name in sorted(os.listdir(path), key=str.lower):
+                full = os.path.join(path, name)
+                if os.path.isdir(full):
+                    dirs.append({"name": name, "path": full})
+        except Exception:
+            pass
+        parent = os.path.dirname(path.rstrip("/\\")) or None
+        self._send(200, {
+            "ok": True,
+            "path": path,
+            "parent": parent,
+            "roots": roots,
+            "dirs": dirs,
+        })
+
+    def _fs_mkdir(self, data):
+        path = str(data.get("path", ""))
+        try:
+            os.makedirs(path, exist_ok=True)
+            self._send(200, {"ok": True, "path": os.path.abspath(path)})
+        except Exception as e:
+            self._send(500, {"ok": False, "error": str(e)})
+
+    def _fs_rmdir(self, data):
+        path = str(data.get("path", ""))
+        try:
+            import shutil
+
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            self._send(200, {"ok": True})
         except Exception as e:
             self._send(500, {"ok": False, "error": str(e)})
 
@@ -1054,12 +1330,21 @@ if __name__ == "__main__":
     HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()`
 
 const AgentHelp = ({ onClose }: { onClose: () => void }) => {
-  const t = useTranslate()
   const [lang, setLang] = useState<'java' | 'python'>('java')
+  const [copied, setCopied] = useState(false)
   const code = lang === 'java' ? AGENT_HELP_JAVA : AGENT_HELP_PYTHON
+  const copyCode = async () => {
+    if (await copyText(code)) {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+      showToast({ key: 'copied' })
+    } else {
+      showToast({ key: 'copyFailed' })
+    }
+  }
   return (
     <Modal
-      title={t('agentHelpTitle') || 'Создание локального агента (Java / Python)'}
+      title="Создание локального агента (Java / Python)"
       closable
       className={styles.helpDialog}
       mainClassName={styles.helpMain}
@@ -1087,18 +1372,25 @@ const AgentHelp = ({ onClose }: { onClose: () => void }) => {
           </button>
         </div>
         <p>
-          {t('agentHelpIntro') ||
-            'Агент — это локальный HTTP-сервис, к которому клиент обращается за списком инструментов. Клиент запрашивает '}
+          Агент — это локальный HTTP-сервис, к которому клиент обращается за списком инструментов. Клиент запрашивает{' '}
           <code>GET /tools</code> и получает промпт, который добавляется к системному промпту — так LLM узнаёт о новых командах.
         </p>
         <p>
-          {t('agentHelpCors') ||
-            'Кроссдоменный режим: в примерах есть список разрешённых адресов (ALLOWED_ORIGINS) и флаг ALLOW_ALL для доступа с любых адресов, включая интернет. При включённом API-ключе клиент передаёт его в заголовке Authorization: Bearer &lt;key&gt;. Сервер может принимать несколько ключей; пустой список ключей — авторизация не требуется.'}
+          Кроссдоменный режим: в примерах есть список разрешённых адресов (ALLOWED_ORIGINS) и флаг ALLOW_ALL для доступа с любых адресов, включая интернет. При включённом API-ключе клиент передаёт его в заголовке Authorization: Bearer &lt;key&gt;. Сервер может принимать несколько ключей; пустой список ключей — авторизация не требуется.
         </p>
-        <pre className={styles.helpCode}>{code}</pre>
+        <div className={styles.helpCodeWrap}>
+          <button
+            type="button"
+            className={styles.helpCodeCopy}
+            onClick={() => void copyCode()}
+          >
+            {copied ? <IconCheckOutline16 /> : <IconCopyOutline16 />}
+            {copied ? 'Скопировано' : 'Copy'}
+          </button>
+          <pre className={styles.helpCode}>{code}</pre>
+        </div>
         <p>
-          {t('agentHelpFuture') ||
-            'В дальнейшем сюда добавляются эндпоинты запросов к БД (Oracle, PostgreSQL, MySQL, SQLite) — по аналогии с /cmd и /file.'}
+          В дальнейшем сюда добавляются эндпоинты запросов к БД (Oracle, PostgreSQL, MySQL, SQLite) — по аналогии с /cmd и /file.
         </p>
       </div>
     </Modal>

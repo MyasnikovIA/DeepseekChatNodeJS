@@ -35,3 +35,83 @@ export const fetchAgentPrompt = async (agentOrigin: string, apiKey?: string): Pr
   }
   return (await resp.text()).trim()
 }
+
+/** Одна директория в списке файловой системы агента. */
+export type AgentDirEntry = { name: string; path: string }
+
+/** Ответ агента на GET /fs/list. */
+export type AgentFsList = {
+  ok: boolean
+  path: string
+  parent: string | null
+  dirs: AgentDirEntry[]
+  roots: string[]
+}
+
+const agentHeaders = (apiKey?: string, json = false): Record<string, string> => {
+  const headers: Record<string, string> = json
+    ? { 'Content-Type': 'application/json' }
+    : { Accept: 'application/json' }
+  const key = apiKey?.trim()
+  if (key) {
+    headers.Authorization = `Bearer ${key.split(/[\s,;]+/)[0]}`
+  }
+  return headers
+}
+
+const agentOriginOf = (agentOrigin: string): string => {
+  const origin = normalizeApiOrigin(agentOrigin)
+  if (!origin) {
+    throw new Error('agent-origin-invalid')
+  }
+  return origin
+}
+
+/** Навигация по ФС: список подкаталогов и корней дисков. */
+export const fetchAgentFsList = async (
+  agentOrigin: string,
+  apiKey?: string,
+  path = ''
+): Promise<AgentFsList> => {
+  const origin = agentOriginOf(agentOrigin)
+  const query = path ? `?path=${encodeURIComponent(path)}` : ''
+  const resp = await fetch(`${origin}/fs/list${query}`, { headers: agentHeaders(apiKey) })
+  if (!resp.ok) {
+    throw new Error(`agent-http-${resp.status}`)
+  }
+  return (await resp.json()) as AgentFsList
+}
+
+/** Создать каталог на машине агента. */
+export const createAgentDir = async (
+  agentOrigin: string,
+  apiKey: string | undefined,
+  path: string
+): Promise<void> => {
+  const origin = agentOriginOf(agentOrigin)
+  const resp = await fetch(`${origin}/fs/mkdir`, {
+    method: 'POST',
+    headers: agentHeaders(apiKey, true),
+    body: JSON.stringify({ path }),
+  })
+  if (!resp.ok) {
+    throw new Error(`agent-http-${resp.status}`)
+  }
+}
+
+/** Удалить каталог (рекурсивно) на машине агента. */
+export const deleteAgentDir = async (
+  agentOrigin: string,
+  apiKey: string | undefined,
+  path: string
+): Promise<void> => {
+  const origin = agentOriginOf(agentOrigin)
+  const resp = await fetch(`${origin}/fs/rmdir`, {
+    method: 'POST',
+    headers: agentHeaders(apiKey, true),
+    body: JSON.stringify({ path }),
+  })
+  if (!resp.ok) {
+    throw new Error(`agent-http-${resp.status}`)
+  }
+}
